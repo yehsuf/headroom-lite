@@ -134,6 +134,10 @@ export function proxyRequest(inboundReq, inboundRes, { upstream, timeoutMs = DEF
     method: inboundReq.method ?? 'GET',
     headers: forwardHeaders,
     timeout: timeoutMs,
+    // Disable keep-alive to avoid ECONNRESET when the upstream closes a reused connection.
+    // Each LLM API request is semantically independent and long-lived (SSE streaming),
+    // so connection reuse offers no throughput benefit and risks mid-stream failures.
+    agent: false,
   };
 
   // We capture the upstream response stream to destroy it on client disconnect
@@ -200,6 +204,7 @@ export function proxyRequest(inboundReq, inboundRes, { upstream, timeoutMs = DEF
 
     if (clientClosed) return;
 
+    console.error(`[headroom-lite] upstream error: ${error.code ?? error.message}`);
     const statusCode = error.message === 'upstream request timed out' ? 504 : 502;
     const errorBody = JSON.stringify({ error: error.message });
     try {
