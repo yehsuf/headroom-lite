@@ -895,6 +895,27 @@ async function routeRequest(request, response, options) {
         timeoutMs: options.proxyTimeoutMs,
         maxBodyBytes: options.maxBodyBytes,
         compressLive: options.compressLive,
+        onCompressed: ({ tokensBefore, tokensAfter, provider: detectedProvider, model }) => {
+          options.statsState.compressRequests++;
+          options.statsState.compressTokensBefore += tokensBefore;
+          options.statsState.compressTokensAfter += tokensAfter;
+          const tokensSaved = Math.max(0, tokensBefore - tokensAfter);
+          persistTelemetry(options.telemetryLedger, options.telemetryState, () => {
+            options.telemetryLedger?.recordCompression?.({
+              tokensBefore,
+              tokensAfter,
+              latencyMs: 0,
+              outcome: 'ok',
+              provider: detectedProvider !== 'unknown' ? detectedProvider : undefined,
+              model,
+            });
+          }, [
+            ['compression.requests', 1],
+            ['compression.tokens_before', tokensBefore],
+            ['compression.tokens_after', tokensAfter],
+            ['compression.tokens_saved', tokensSaved],
+          ]);
+        },
       }).catch(() => {
         if (!response.headersSent && !response.destroyed) {
           const msg = JSON.stringify({ error: 'proxy error' });

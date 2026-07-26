@@ -16,7 +16,7 @@ import https from 'node:https';
 import { parseIntOption } from './lib/config.mjs';
 import { IMPLEMENTATION_NAME, IMPLEMENTATION_HEADER } from './lib/identity.mjs';
 import { compressMessages } from './compress/pipeline.mjs';
-import { detectFormat } from './providers/detect.mjs';
+import { detectFormat, detectProvider } from './providers/detect.mjs';
 import { normalizeOpenAIParams } from './normalize/openai-params.mjs';
 
 // RFC 7230 §6.1 — fixed set of hop-by-hop headers that must not be forwarded.
@@ -229,13 +229,14 @@ export function proxyRequest(inboundReq, inboundRes, { upstream, timeoutMs = DEF
  *
  * @param {import('node:http').IncomingMessage} inboundReq
  * @param {import('node:http').ServerResponse} inboundRes
- * @param {{ upstream: string, timeoutMs?: number, maxBodyBytes?: number, compressLive?: boolean }} options
+ * @param {{ upstream: string, timeoutMs?: number, maxBodyBytes?: number, compressLive?: boolean, onCompressed?: Function }} options
  */
 export async function proxyCompressedRequest(inboundReq, inboundRes, {
   upstream,
   timeoutMs = DEFAULT_PROXY_TIMEOUT_MS,
   maxBodyBytes = DEFAULT_MAX_BODY_BYTES,
   compressLive = false,
+  onCompressed = null,
 } = {}) {
   // Buffer the full request body so we can inspect, compress, and forward it.
   let rawBody;
@@ -268,11 +269,18 @@ export async function proxyCompressedRequest(inboundReq, inboundRes, {
         const parsed = JSON.parse(rawBody.toString('utf8'));
         if (parsed && typeof parsed === 'object' && Array.isArray(parsed.messages)) {
           const inboundParsed = new URL(inboundReq.url ?? '/', 'http://placeholder');
+          const { provider } = detectProvider(inboundParsed.pathname);
           const format = detectFormat(inboundParsed.pathname);
           let normalized = parsed;
           if (format === 'openai') normalized = normalizeOpenAIParams(parsed);
-          const { messages } = compressMessages(normalized.messages, { format, compressLive });
+          const { messages, tokensBefore, tokensAfter } = compressMessages(normalized.messages, { format, compressLive });
           const compressed = Buffer.from(JSON.stringify({ ...normalized, messages }), 'utf8');
+          onCompressed?.({
+            tokensBefore,
+            tokensAfter,
+            provider,
+            model: typeof parsed.model === 'string' ? parsed.model : undefined,
+          });
           proxyRequest(inboundReq, inboundRes, { upstream, timeoutMs, body: compressed });
           return;
         }
