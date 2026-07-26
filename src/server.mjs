@@ -886,6 +886,15 @@ async function routeRequest(request, response, options) {
   const { provider } = detectProvider(url.pathname);
   const chosenUpstream = selectUpstream(options.upstreams, provider);
 
+  if (options.logRequests) {
+    const startedAt = Date.now();
+    const hasKey = Boolean(request.headers['x-api-key'] ?? request.headers['authorization']);
+    const userIdHeader = request.headers['user-id'] ?? '';
+    response.once('finish', () => {
+      console.log(`[headroom-lite] ${method} ${url.pathname} → ${chosenUpstream ?? 'no upstream'} → ${response.statusCode ?? '?'} (${Date.now() - startedAt}ms) [auth:${hasKey ? 'present' : 'MISSING'} user-id:${userIdHeader || 'none'}]`);
+    });
+  }
+
   if (chosenUpstream) {
     options.statsState.proxyRequests++;
     observeProxyOutcome(response, options.telemetryLedger, options.telemetryState, { provider, startedAt: Date.now() });
@@ -895,7 +904,31 @@ async function routeRequest(request, response, options) {
         timeoutMs: options.proxyTimeoutMs,
         maxBodyBytes: options.maxBodyBytes,
         compressLive: options.compressLive,
-      }).catch(() => {
+        onCompressed: ({ tokensBefore, tokensAfter, provider: detectedProvider, model }) => {
+          options.statsState.compressRequests++;
+          options.statsState.compressTokensBefore += tokensBefore;
+          options.statsState.compressTokensAfter += tokensAfter;
+          const tokensSaved = Math.max(0, tokensBefore - tokensAfter);
+          persistTelemetry(options.telemetryLedger, options.telemetryState, () => {
+            options.telemetryLedger?.recordCompression?.({
+              tokensBefore,
+              tokensAfter,
+              latencyMs: 0,
+              outcome: 'ok',
+              provider: detectedProvider !== 'unknown' ? detectedProvider : undefined,
+              model,
+            });
+          }, [
+            ['compression.requests', 1],
+            ['compression.tokens_before', tokensBefore],
+            ['compression.tokens_after', tokensAfter],
+            ['compression.tokens_saved', tokensSaved],
+          ]);
+        },
+      }).catch((err) => {
+        if (options.logRequests) {
+          console.log(`[headroom-lite] proxy error: ${err?.code ?? err?.message ?? String(err)}`);
+        }
         if (!response.headersSent && !response.destroyed) {
           const msg = JSON.stringify({ error: 'proxy error' });
           try {
@@ -931,6 +964,7 @@ export function createServer({
   statsMaxPointsInput = process.env.HEADROOM_LITE_STATS_MAX_POINTS,
   statsMaxAgeDaysInput = process.env.HEADROOM_LITE_STATS_MAX_AGE_DAYS,
   version = null,
+  logRequests = (process.env.HEADROOM_LITE_LOG_REQUESTS === 'true' || process.env.HEADROOM_LITE_LOG_REQUESTS === '1'),
 } = {}) {
   const resolvedUpstreams = upstreams ?? {
     legacy: upstream,
@@ -960,6 +994,7 @@ export function createServer({
       telemetryState,
       statsState,
       version,
+      logRequests,
     }).catch((error) => {
       if (response.headersSent || response.writableEnded || response.destroyed) {
         if (!response.destroyed && !response.writableEnded) {
