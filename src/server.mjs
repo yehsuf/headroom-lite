@@ -964,7 +964,7 @@ export function createServer({
   statsMaxPointsInput = process.env.HEADROOM_LITE_STATS_MAX_POINTS,
   statsMaxAgeDaysInput = process.env.HEADROOM_LITE_STATS_MAX_AGE_DAYS,
   version = null,
-  logRequests = Boolean(process.env.HEADROOM_LITE_LOG_REQUESTS),
+  logRequests = (process.env.HEADROOM_LITE_LOG_REQUESTS === 'true' || process.env.HEADROOM_LITE_LOG_REQUESTS === '1'),
 } = {}) {
   const resolvedUpstreams = upstreams ?? {
     legacy: upstream,
