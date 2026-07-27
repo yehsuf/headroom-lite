@@ -7,7 +7,7 @@ import { estimateMessageTokens } from './lib/estimate-tokens.mjs';
 import { resolveLossyConfig } from './lossy/config.mjs';
 import { normalizeTools } from './normalize/tools.mjs';
 import { detectVolatileContent } from './analyze/volatile-detector.mjs';
-import { proxyRequest, proxyCompressedRequest, resolveUpstream, resolveProxyTimeoutMs, resolveCompressProxy, resolveCompressLive } from './proxy.mjs';
+import { proxyRequest, proxyCompressedRequest, resolveUpstream, resolveProxyTimeoutMs, resolveCompressProxy, resolveCompressLive, resolveCacheReset } from './proxy.mjs';
 import { parseIntOption } from './lib/config.mjs';
 import { IMPLEMENTATION_NAME, IMPLEMENTATION_HEADER } from './lib/identity.mjs';
 import { DriftDetector } from './analyze/drift-detector.mjs';
@@ -510,7 +510,7 @@ export const DEFAULT_PORT = 8790;
 export const DEFAULT_MAX_BODY_BYTES = 5 * 1024 * 1024;
 
 // Re-export proxy config helpers so callers only need to import from server.mjs
-export { resolveUpstream, resolveProxyTimeoutMs, resolveCompressProxy, resolveCompressLive };
+export { resolveUpstream, resolveProxyTimeoutMs, resolveCompressProxy, resolveCompressLive, resolveCacheReset };
 
 class HttpError extends Error {
   constructor(statusCode, message) {
@@ -764,6 +764,7 @@ async function routeRequest(request, response, options) {
       mode: anyUpstream ? 'proxy+deterministic' : 'deterministic',
       max_body_bytes: options.maxBodyBytes,
       compress_live: options.compressLive,
+      cache_reset: options.cacheReset,
       // legacy field kept for one release for backward compat with existing scrapers
       upstream: upstreams.legacy,
       upstreams,
@@ -904,6 +905,7 @@ async function routeRequest(request, response, options) {
         timeoutMs: options.proxyTimeoutMs,
         maxBodyBytes: options.maxBodyBytes,
         compressLive: options.compressLive,
+        cacheReset: options.cacheReset,
         onCompressed: ({ tokensBefore, tokensAfter, provider: detectedProvider, model }) => {
           options.statsState.compressRequests++;
           options.statsState.compressTokensBefore += tokensBefore;
@@ -957,6 +959,7 @@ export function createServer({
   proxyTimeoutMs = resolveProxyTimeoutMs(),
   compressProxy = resolveCompressProxy(),
   compressLive = resolveCompressLive(),
+  cacheReset = resolveCacheReset(),
   lossyConfig = resolveLossyConfig(),
   minTokens = resolveMinTokens(),
   telemetryLedger = undefined,
@@ -988,6 +991,7 @@ export function createServer({
       proxyTimeoutMs,
       compressProxy,
       compressLive,
+      cacheReset,
       lossyConfig,
       minTokens,
       telemetryLedger: resolvedTelemetryLedger,
@@ -1059,6 +1063,7 @@ export function startServer({
   proxyTimeoutMs = resolveProxyTimeoutMs(),
   compressProxy = resolveCompressProxy(),
   compressLive = resolveCompressLive(),
+  cacheReset = resolveCacheReset(),
   lossyConfig = resolveLossyConfig(),
   minTokens = resolveMinTokens(),
   telemetryLedger = undefined,
@@ -1088,6 +1093,7 @@ export function startServer({
     proxyTimeoutMs,
     compressProxy,
     compressLive,
+    cacheReset,
     lossyConfig,
     minTokens,
     telemetryLedger: resolvedTelemetryLedger,

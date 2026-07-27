@@ -180,6 +180,34 @@ HEADROOM_LITE_COMPRESS=live headroom-lite
 
 Any value other than `live` (including `safe`, `true`, or absent) uses the default protected mode.
 
+### Cache-reset compression (`HEADROOM_LITE_CACHE_RESET=true`)
+
+> **Power-user override. Off by default.**
+
+Anthropic's prompt cache is a hash chain: once a message carries `cache_control`,
+every message before it must stay byte-exact forever, or every future cache hit
+built on that chain breaks. Claude Code places a rolling `cache_control` marker
+on (approximately) the last message of every request, which means the frozen
+prefix — and therefore headroom-lite's compression pipeline's reach — grows to
+cover the entire conversation and never shrinks.
+
+Setting `HEADROOM_LITE_CACHE_RESET=true` makes headroom-lite periodically break
+that chain on purpose: once the uncompressed prefix crosses a size and turn-count
+threshold, headroom-lite strips the client's `cache_control` markers, runs the
+normal deterministic compression pipeline on the prefix, and re-anchors a fresh
+`cache_control` on the *compressed* result. Because compression is deterministic
+and the client always resends its own raw history, future turns reproduce the
+same compressed bytes and Anthropic's cache hits against the smaller baseline —
+until the next reset.
+
+This costs one cache-write-premium request each time the chain resets, in
+exchange for the prefix no longer growing without bound. Off by default because
+it is a deliberate cache-hit tradeoff, not a free optimization.
+
+```bash
+HEADROOM_LITE_CACHE_RESET=true headroom-lite
+```
+
 ## HTTP API
 
 | Endpoint | Purpose | Example |
