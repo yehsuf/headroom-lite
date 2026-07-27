@@ -18,6 +18,7 @@ import { IMPLEMENTATION_NAME, IMPLEMENTATION_HEADER } from './lib/identity.mjs';
 import { compressMessages } from './compress/pipeline.mjs';
 import { detectFormat, detectProvider } from './providers/detect.mjs';
 import { normalizeOpenAIParams } from './normalize/openai-params.mjs';
+import { computeAnchorIndex, applyPrefixCompression } from './compress/cache-reset-policy.mjs';
 
 // RFC 7230 §6.1 — fixed set of hop-by-hop headers that must not be forwarded.
 // The Connection header value may also name additional hop-by-hop headers;
@@ -75,6 +76,19 @@ export function resolveCompressProxy(input = process.env.HEADROOM_LITE_COMPRESS_
 export function resolveCompressLive(input = process.env.HEADROOM_LITE_COMPRESS) {
   if (typeof input !== 'string') return false;
   return input.trim().toLowerCase() === 'live';
+}
+
+/**
+ * Resolve the HEADROOM_LITE_CACHE_RESET env var. Off by default — this is a
+ * power-user feature that deliberately breaks Anthropic prompt-cache hits on
+ * a schedule in exchange for shrinking an otherwise-permanently-frozen prefix.
+ *
+ * @param {string|undefined} [input]
+ * @returns {boolean}
+ */
+export function resolveCacheReset(input = process.env.HEADROOM_LITE_CACHE_RESET) {
+  if (!input) return false;
+  return input === 'true' || input === '1';
 }
 
 function buildForwardHeaders(source) {
@@ -234,7 +248,7 @@ export function proxyRequest(inboundReq, inboundRes, { upstream, timeoutMs = DEF
  *
  * @param {import('node:http').IncomingMessage} inboundReq
  * @param {import('node:http').ServerResponse} inboundRes
- * @param {{ upstream: string, timeoutMs?: number, maxBodyBytes?: number, compressLive?: boolean, onCompressed?: Function }} options
+ * @param {{ upstream: string, timeoutMs?: number, maxBodyBytes?: number, compressLive?: boolean, onCompressed?: Function, cacheReset?: boolean }} options
  */
 export async function proxyCompressedRequest(inboundReq, inboundRes, {
   upstream,
@@ -242,6 +256,7 @@ export async function proxyCompressedRequest(inboundReq, inboundRes, {
   maxBodyBytes = DEFAULT_MAX_BODY_BYTES,
   compressLive = false,
   onCompressed = null,
+  cacheReset = false,
 } = {}) {
   // Buffer the full request body so we can inspect, compress, and forward it.
   let rawBody;
@@ -278,7 +293,19 @@ export async function proxyCompressedRequest(inboundReq, inboundRes, {
           const format = detectFormat(inboundParsed.pathname);
           let normalized = parsed;
           if (format === 'openai') normalized = normalizeOpenAIParams(parsed);
-          const { messages, tokensBefore, tokensAfter } = compressMessages(normalized.messages, { format, compressLive });
+          const anchorIndex = cacheReset && format === 'anthropic' ? computeAnchorIndex(normalized.messages) : 0;
+          let messages, tokensBefore, tokensAfter;
+          if (anchorIndex > 0) {
+            ({ messages, tokensBefore, tokensAfter } = applyPrefixCompression(normalized.messages, {
+              format,
+              model: typeof parsed.model === 'string' ? parsed.model : 'default',
+              compressLive,
+              anchorIndex,
+            }));
+          } else {
+            ({ messages, tokensBefore, tokensAfter } = compressMessages(normalized.messages, { format, compressLive }));
+          }
+
           const compressed = Buffer.from(JSON.stringify({ ...normalized, messages }), 'utf8');
           onCompressed?.({
             tokensBefore,

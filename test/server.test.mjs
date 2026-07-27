@@ -298,6 +298,7 @@ describe('HTTP server', () => {
       mode: 'deterministic',
       max_body_bytes: 1024 * 1024,
       compress_live: false,
+      cache_reset: false,
       upstream: null,
       upstreams: { legacy: null, anthropic: null, openai: null, 'github-models': null },
       capabilities: telemetryLedger.snapshot().capabilities,
